@@ -1,0 +1,118 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+  }
+
+  html {
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+
+  body {
+    @apply bg-surface-primary text-gray-100 font-sans;
+    min-height: 100vh;
+    overflow: hidden;
+  }
+}
+
+@layer components {
+  .filter-section {
+    @apply mb-5;
+  }
+
+  .filter-label {
+    @apply text-xs font-semibold uppercase tracking-wider text-gray-400 mb-2 block;
+  }
+
+  .range-slider {
+    @apply w-full h-1.5 rounded-full appearance-none cursor-pointer;
+    background: linear-gradient(to right, #6366f1, #818cf8);
+  }
+
+  .range-slider::-webkit-slider-thumb {
+    @apply appearance-none w-4 h-4 rounded-full bg-white shadow-md;
+    margin-top: -5px;
+  }
+
+  .range-slider::-moz-range-thumb {
+    @apply w-4 h-4 rounded-full bg-white shadow-md border-0;
+  }
+
+  .range-slider::-webkit-slider-runnable-track {
+    @apply h-1.5 rounded-full;
+  }
+
+  .toggle-switch {
+    @apply relative inline-flex h-6 w-11 items-center rounded-full transition-colors duration-200 cursor-pointer;
+  }
+
+  .toggle-switch-dot {
+    @apply inline-block h-4 w-4 rounded-full bg-white transition-transform duration-200 transform;
+  }
+
+  .property-card {
+    @apply bg-surface-card border border-border rounded-xl p-4 transition-all duration-200;
+  }
+
+  .property-card:hover {
+    @apply border-accent shadow-glow -translate-y-0.5;
+  }
+
+  .zone-badge {
+    @apply inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium;
+  }
+
+  .btn-primary {
+    @apply px-4 py-2 bg-accent text-white rounded-lg font-medium transition-colors duration-200;
+  }
+
+  .btn-primary:hover {
+    @apply bg-accent-hover;
+  }
+}
+
+@layer utilities {
+  .scrollbar-thin::-webkit-scrollbar {
+    width: 4px;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  .scrollbar-thin::-webkit-scrollbar-thumb {
+    background: #2a2a3a;
+    border-radius: 2px;
+  }
+}
+
+.mapboxgl-popup-content {
+  background: #1a1a26 !important;
+  border: 1px solid #2a2a3a !important;
+  border-radius: 10px !important;
+  padding: 12px !important;
+  box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5) !important;
+}
+
+.mapboxgl-popup-tip {
+  border-top-color: #1a1a26 !important;
+}
+
+.mapboxgl-popup-close-button {
+  color: #9898a8 !important;
+  font-size: 18px !important;
+  padding: 4px 8px !important;
+}
+
+.mapboxgl-popup-close-button:hover {
+  color: #f0f0f5 !important;
+  background: transparent !important;
+}
