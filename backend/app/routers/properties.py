@@ -1,9 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
+import logging
 from geoalchemy2.shape import to_shape
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.crud import create_listing, create_zone, filter_properties, get_listing_by_id, get_listings, get_zones
 from app.database import get_db
+from app.ingestion.pipeline import run_ingestion
 from app.schemas import (
     FilteredPropertyResponse,
     LifestyleZoneCreate,
@@ -13,6 +15,8 @@ from app.schemas import (
     PropertyListingCreate,
     PropertyListingResponse,
 )
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api", tags=["properties"])
 
@@ -95,3 +99,32 @@ async def filter_properties_endpoint(
         )
         for listing, zone_name, zone_density, zone_noise in rows
     ]
+
+
+@router.post("/v1/ingest", response_model=list[PropertyListingResponse], status_code=201)
+async def ingest_properties(
+    count: int = Query(24, ge=1, le=100, description="Number of listings to fetch from Bayut14 API"),
+    db: AsyncSession = Depends(get_db),
+):
+    """Trigger live ingestion from the Bayut14 API, regenerate zones, and persist to database."""
+    from sqlalchemy import delete
+    from app.models import PropertyListing as PL
+    from app.ingestion.pipeline import auto_generate_zones
+
+    try:
+        # Clear old API data first
+        result = await db.execute(delete(PL).where(PL.source == "bayut_api"))
+        await db.commit()
+        logger.info("Cleared %d old bayut_api listings", result.rowcount)
+
+        listings = await run_ingestion(db, count=count)
+        logger.info("Ingested %d live listings from Bayut14 API", len(listings))
+
+        # Auto-generate zones from fresh property data
+        zones_count = await auto_generate_zones(db, listings)
+        logger.info("Auto-generated %d lifestyle zones", zones_count)
+
+        return [_listing_to_response(listing) for listing in listings]
+    except Exception as e:
+        logger.exception("Ingestion failed: %s", e)
+        raise HTTPException(status_code=502, detail=f"Failed to fetch from Bayut14 API: {str(e)}")
