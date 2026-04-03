@@ -19,11 +19,21 @@ services:
   backend:
     build: ./backend
     restart: unless-stopped
+    command: sh -c "PYTHONPATH=/app alembic upgrade head; PYTHONPATH=/app uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload"
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@db:5432/${POSTGRES_DB:-real_estate}
       BACKEND_CORS_ORIGINS: '["http://localhost:3000"]'
       RAPIDAPI_KEY: ${RAPIDAPI_KEY:-}
       RAPIDAPI_HOST: ${RAPIDAPI_HOST:-bayut14.p.rapidapi.com}
+      GOOGLE_MAPS_API_KEY: ${GOOGLE_MAPS_API_KEY:-}
+      OSM_OVERPASS_FALLBACK_URLS: ${OSM_OVERPASS_FALLBACK_URLS:-https://overpass.kumi.systems/api/interpreter,https://overpass.private.coffee/api/interpreter}
+      OSM_OVERPASS_MAX_RETRIES: ${OSM_OVERPASS_MAX_RETRIES:-2}
+      OSM_OVERPASS_BACKOFF_SECONDS: ${OSM_OVERPASS_BACKOFF_SECONDS:-1.2}
+      INGESTION_SOURCES: ${INGESTION_SOURCES:-bayut14}
+      INGESTION_PURPOSE: ${INGESTION_PURPOSE:-for-rent}
+      INGESTION_SORT_ORDERS: ${INGESTION_SORT_ORDERS:-latest,price_asc,price_desc}
+      INGESTION_MAX_PAGES: ${INGESTION_MAX_PAGES:-8}
+      INGESTION_GOOGLE_REVERSE_GEOCODE_LIMIT: ${INGESTION_GOOGLE_REVERSE_GEOCODE_LIMIT:-25}
     ports:
       - "8000:8000"
     depends_on:

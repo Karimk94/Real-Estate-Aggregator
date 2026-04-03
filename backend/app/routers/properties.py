@@ -1,3 +1,4 @@
+import datetime
 from fastapi import APIRouter, Depends, HTTPException, Query
 import logging
 from geoalchemy2.shape import to_shape
@@ -7,13 +8,23 @@ from app.crud import create_listing, create_zone, filter_properties, get_listing
 from app.database import get_db
 from app.ingestion.pipeline import run_ingestion
 from app.schemas import (
+    CompareResponse,
     FilteredPropertyResponse,
+    HourlyProfileResponse,
     LifestyleZoneCreate,
     LifestyleZoneGeoResponse,
     LifestyleZoneResponse,
+    PointScoreResponse,
     PropertyFilterRequest,
     PropertyListingCreate,
     PropertyListingResponse,
+)
+from app.services.scoring import (
+    compute_compare,
+    compute_hourly_profile,
+    compute_point_score,
+    get_hotspot_stats,
+    refresh_hotspot_profiles,
 )
 
 logger = logging.getLogger(__name__)
@@ -34,6 +45,9 @@ def _listing_to_response(listing) -> PropertyListingResponse:
         property_type=listing.property_type,
         listing_status=listing.listing_status,
         furnished=listing.furnished,
+        chiller_free=listing.chiller_free,
+        appliances_included=listing.appliances_included,
+        bills_included=listing.bills_included,
         source=listing.source,
         latitude=point.y,
         longitude=point.x,
@@ -99,6 +113,95 @@ async def filter_properties_endpoint(
         )
         for listing, zone_name, zone_density, zone_noise in rows
     ]
+
+
+@router.get("/v1/score/point", response_model=PointScoreResponse)
+async def get_point_score(
+    lat: float = Query(..., ge=-90, le=90),
+    lng: float = Query(..., ge=-180, le=180),
+    timestamp: str | None = Query(None, description="ISO-8601 datetime"),
+    timezone: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    parsed_ts = None
+    if timestamp:
+        try:
+            parsed_ts = datetime.datetime.fromisoformat(timestamp)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid timestamp format") from exc
+
+    return await compute_point_score(
+        db=db,
+        latitude=lat,
+        longitude=lng,
+        timestamp=parsed_ts,
+        timezone=timezone,
+    )
+
+
+@router.get("/v1/score/point/hourly-profile", response_model=HourlyProfileResponse)
+async def get_hourly_profile(
+    lat: float = Query(..., ge=-90, le=90),
+    lng: float = Query(..., ge=-180, le=180),
+    dow: int | None = Query(None, ge=0, le=6),
+    timezone: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    return await compute_hourly_profile(
+        db=db,
+        latitude=lat,
+        longitude=lng,
+        dow=dow,
+        timezone=timezone,
+    )
+
+
+@router.get("/v1/score/compare", response_model=CompareResponse)
+async def compare_points(
+    points: str = Query(..., description="Semicolon-separated lat,lng pairs. Max 5 points."),
+    dow: int | None = Query(None, ge=0, le=6),
+    timezone: str | None = Query(None),
+    db: AsyncSession = Depends(get_db),
+):
+    parsed_points: list[tuple[float, float]] = []
+    for raw_pair in points.split(";"):
+        if not raw_pair.strip():
+            continue
+        try:
+            lat_s, lng_s = raw_pair.split(",")
+            parsed_points.append((float(lat_s.strip()), float(lng_s.strip())))
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid points format") from exc
+
+    if not parsed_points:
+        raise HTTPException(status_code=400, detail="At least one point is required")
+
+    return await compute_compare(
+        db=db,
+        points=parsed_points,
+        dow=dow,
+        timezone=timezone,
+    )
+
+
+@router.get("/v1/admin/hotspots")
+async def admin_hotspots(
+    limit: int = Query(10, ge=1, le=50),
+):
+    return get_hotspot_stats(limit=limit)
+
+
+@router.post("/v1/admin/hotspots/refresh")
+async def admin_refresh_hotspots(
+    timezone: str | None = Query("Asia/Dubai"),
+    db: AsyncSession = Depends(get_db),
+):
+    refreshed = await refresh_hotspot_profiles(db=db, timezone=timezone)
+    return {
+        "status": "ok",
+        "refreshed": refreshed,
+        "stats": get_hotspot_stats(limit=10),
+    }
 
 
 @router.post("/v1/ingest", response_model=list[PropertyListingResponse], status_code=201)

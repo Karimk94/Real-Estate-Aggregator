@@ -180,6 +180,30 @@ export default function FilterPanel({ filters, onChange }) {
           />
         </button>
       </div>
+
+      <div className="filter-section flex items-center justify-between">
+        <label className="filter-label mb-0">Chiller Free</label>
+        <button
+          onClick={() => update("chiller_free", !filters.chiller_free)}
+          className={`toggle-switch ${filters.chiller_free ? "bg-accent" : "bg-surface-elevated"}`}
+        >
+          <span
+            className={`toggle-switch-dot ${filters.chiller_free ? "translate-x-5" : "translate-x-1"}`}
+          />
+        </button>
+      </div>
+
+      <div className="filter-section flex items-center justify-between">
+        <label className="filter-label mb-0">Kitchen Appliances</label>
+        <button
+          onClick={() => update("appliances_included", !filters.appliances_included)}
+          className={`toggle-switch ${filters.appliances_included ? "bg-accent" : "bg-surface-elevated"}`}
+        >
+          <span
+            className={`toggle-switch-dot ${filters.appliances_included ? "translate-x-5" : "translate-x-1"}`}
+          />
+        </button>
+      </div>
     </div>
   );
 }

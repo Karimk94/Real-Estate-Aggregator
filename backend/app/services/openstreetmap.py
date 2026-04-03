@@ -4,25 +4,40 @@ from app.config import settings
 
 
 async def get_boundary_polygon(area_name: str, city: str = "Dubai") -> dict | None:
-    query = f"""
-    [out:json][timeout:25];
-    area["name"="{city}"]->.city;
-    (
-      relation["name"="{area_name}"]["boundary"="administrative"](area.city);
-      relation["name"="{area_name}"]["landuse"](area.city);
-      way["name"="{area_name}"]["boundary"="administrative"](area.city);
-    );
-    out body;
-    >;
-    out skel qt;
-    """
     async with httpx.AsyncClient(timeout=30) as client:
-        resp = await client.post(
-            settings.osm_overpass_url,
-            data={"data": query},
+        resp = await client.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={
+                "q": f"{area_name}, {city}, United Arab Emirates",
+                "format": "jsonv2",
+                "limit": 1,
+                "polygon_geojson": 1,
+                "addressdetails": 1,
+                "countrycodes": "ae",
+            },
+            headers={"User-Agent": "RealEstateAggregator/2.0"},
         )
         resp.raise_for_status()
-        return resp.json()
+        results = resp.json()
+
+    if not results:
+        return None
+
+    match = results[0]
+    osm_id = match.get("osm_id")
+    osm_type = match.get("osm_type")
+    if osm_id is None or osm_type not in {"relation", "way"}:
+        return None
+
+    area_id = int(osm_id) + (3600000000 if osm_type == "relation" else 2400000000)
+    return {
+        "name": match.get("display_name", area_name),
+        "geojson": match.get("geojson"),
+        "boundingbox": match.get("boundingbox"),
+        "osm_id": int(osm_id),
+        "osm_type": osm_type,
+        "area_id": area_id,
+    }
 
 
 async def get_amenities_in_area(

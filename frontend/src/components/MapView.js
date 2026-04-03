@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useCallback } from "react";
+import { useEffect, useRef, useCallback, useState } from "react";
 import mapboxgl from "mapbox-gl";
 
 const DUBAI_CENTER = [55.18, 25.1];
@@ -130,13 +130,40 @@ function buildZoneTooltipHTML(props) {
   `;
 }
 
-export default function MapView({ zones, properties, filters, hoveredId }) {
+export default function MapView({ zones, properties, filters, hoveredId, onCommutePolygonChange, onMapPointClick, onZoneSelect }) {
   const containerRef = useRef(null);
   const mapRef = useRef(null);
   const markersRef = useRef([]);
   const popupRef = useRef(null);
   const zonePopupRef = useRef(null);
   const zoneHandlersRef = useRef({ mousemove: null, mouseleave: null, click: null });
+  const commuteMarkerRef = useRef(null);
+  const [dropCommutePinMode, setDropCommutePinMode] = useState(false);
+  const [commutePin, setCommutePin] = useState(null);
+  const [commuteIsochrone, setCommuteIsochrone] = useState(null);
+
+  // Always-fresh ref so marker click closures see the latest mode without re-registering
+  const dropCommutePinModeRef = useRef(false);
+  dropCommutePinModeRef.current = dropCommutePinMode;
+
+  const clearCommutePin = useCallback(() => {
+    setCommutePin(null);
+    setCommuteIsochrone(null);
+    onCommutePolygonChange?.(null);
+  }, [onCommutePolygonChange]);
+
+  const fetchCommuteIsochrone = useCallback(async (lng, lat) => {
+    const token = process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
+    if (!token) return;
+    const url = `https://api.mapbox.com/isochrone/v1/mapbox/driving/${lng},${lat}?contours_minutes=15&polygons=true&denoise=1&generalize=50&access_token=${token}`;
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = await res.json();
+    const geometry = data?.features?.[0]?.geometry || null;
+    if (!geometry) return;
+    setCommuteIsochrone(geometry);
+    if (onCommutePolygonChange) onCommutePolygonChange(geometry);
+  }, [onCommutePolygonChange]);
 
   const initMap = useCallback(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -170,6 +197,90 @@ export default function MapView({ zones, properties, filters, hoveredId }) {
     const cleanup = initMap();
     return () => cleanup?.();
   }, [initMap]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const onMapClickForCommute = async (e) => {
+      const lng = e.lngLat.lng;
+      const lat = e.lngLat.lat;
+
+      if (!dropCommutePinMode) {
+        onMapPointClick?.(lng, lat);
+        return;
+      }
+
+      setCommutePin([lng, lat]);
+      setDropCommutePinMode(false);
+      await fetchCommuteIsochrone(lng, lat);
+    };
+
+    map.on("click", onMapClickForCommute);
+    return () => {
+      map.off("click", onMapClickForCommute);
+    };
+  }, [dropCommutePinMode, fetchCommuteIsochrone, onMapPointClick]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+    if (commuteMarkerRef.current) {
+      commuteMarkerRef.current.remove();
+      commuteMarkerRef.current = null;
+    }
+    if (!commutePin) return;
+
+    const el = document.createElement("div");
+    el.style.cssText = "width:12px;height:12px;border-radius:9999px;background:#2563eb;border:2px solid #dbeafe;box-shadow:0 0 0 4px rgba(37,99,235,0.25);";
+    commuteMarkerRef.current = new mapboxgl.Marker({ element: el }).setLngLat(commutePin).addTo(map);
+  }, [commutePin]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map) return;
+
+    const upsertIsochrone = () => {
+      if (map.getLayer("commute-iso-fill")) map.removeLayer("commute-iso-fill");
+      if (map.getLayer("commute-iso-line")) map.removeLayer("commute-iso-line");
+      if (map.getSource("commute-iso")) map.removeSource("commute-iso");
+      if (!commuteIsochrone) return;
+
+      map.addSource("commute-iso", {
+        type: "geojson",
+        data: {
+          type: "FeatureCollection",
+          features: [{ type: "Feature", properties: {}, geometry: commuteIsochrone }],
+        },
+      });
+
+      map.addLayer({
+        id: "commute-iso-fill",
+        type: "fill",
+        source: "commute-iso",
+        paint: {
+          "fill-color": "#2563eb",
+          "fill-opacity": 0.25,
+        },
+      });
+
+      map.addLayer({
+        id: "commute-iso-line",
+        type: "line",
+        source: "commute-iso",
+        paint: {
+          "line-color": "#1d4ed8",
+          "line-width": 2,
+        },
+      });
+    };
+
+    if (map.isStyleLoaded()) {
+      upsertIsochrone();
+    } else {
+      map.once("style.load", upsertIsochrone);
+    }
+  }, [commuteIsochrone]);
 
   // ──────────────── Render zones ────────────────
   useEffect(() => {
@@ -351,6 +462,16 @@ export default function MapView({ zones, properties, filters, hoveredId }) {
 
         const feature = e.features[0];
 
+        onZoneSelect?.({
+          id: feature.properties.zoneId,
+          name: feature.properties.name,
+          density_score: Number(feature.properties.density_score),
+          noise_score: Number(feature.properties.noise_score),
+          walkability_score: Number(feature.properties.walkability_score),
+          green_space_pct: Number(feature.properties.green_space_pct),
+          property_count: Number(feature.properties.property_count),
+        });
+
         // Remove existing popups
         if (popupRef.current) popupRef.current.remove();
         if (zonePopupRef.current) zonePopupRef.current.remove();
@@ -390,7 +511,7 @@ export default function MapView({ zones, properties, filters, hoveredId }) {
         zonePopupRef.current = null;
       }
     };
-  }, [zones, properties, filters.max_density, filters.max_noise]);
+  }, [zones, properties, filters.max_density, filters.max_noise, onZoneSelect]);
 
   // ──────────────── Render property markers ────────────────
   useEffect(() => {
@@ -425,6 +546,15 @@ export default function MapView({ zones, properties, filters, hoveredId }) {
 
       el.addEventListener("click", (evt) => {
         evt.stopPropagation(); // Don't let it bubble to the canvas / zone click handler
+
+        // If commute pin mode is active, use this listing's location as the pin,
+        // but still open the property popup and update insights.
+        if (dropCommutePinModeRef.current) {
+          setCommutePin([listing.longitude, listing.latitude]);
+          setDropCommutePinMode(false);
+          fetchCommuteIsochrone(listing.longitude, listing.latitude);
+        }
+
         if (popupRef.current) popupRef.current.remove();
         if (zonePopupRef.current) { zonePopupRef.current.remove(); zonePopupRef.current = null; }
 
@@ -448,11 +578,14 @@ export default function MapView({ zones, properties, filters, hoveredId }) {
         marker.setPopup(popup);
         popup.addTo(map);
         popupRef.current = popup;
+
+        // Update area insights panel for this listing's coordinates
+        onMapPointClick?.(listing.longitude, listing.latitude);
       });
 
       markersRef.current.push(marker);
     });
-  }, [properties, hoveredId]);
+  }, [properties, hoveredId, fetchCommuteIsochrone, onMapPointClick]);
 
   return (
     <div style={{ position: "absolute", top: 0, right: 0, bottom: 0, left: 0 }}>
@@ -466,7 +599,7 @@ export default function MapView({ zones, properties, filters, hoveredId }) {
           </div>
         </div>
       )}
-      <div className="absolute top-3 left-3 z-10">
+      <div className="absolute top-3 left-3 z-30">
         <div className="bg-surface-card/90 backdrop-blur-sm border border-border rounded-lg px-3 py-2 space-y-1">
           <p className="text-[10px] font-semibold text-gray-400 uppercase tracking-wider">Zone Legend</p>
           <div className="flex items-center gap-1.5 text-[11px] text-gray-300">
@@ -485,6 +618,24 @@ export default function MapView({ zones, properties, filters, hoveredId }) {
             Click a zone for details
           </p>
         </div>
+      </div>
+      <div className="absolute top-36 left-3 z-30 flex items-center gap-2">
+        <button
+          type="button"
+          className={`px-3 py-2 rounded-lg text-xs font-semibold border transition-colors ${dropCommutePinMode ? "bg-blue-600/90 text-white border-blue-300 animate-pulse" : "bg-surface-card/90 text-blue-100 border-blue-400/50 hover:bg-blue-900/30"}`}
+          onClick={() => setDropCommutePinMode((v) => !v)}
+        >
+          {dropCommutePinMode ? "Click map or property to set pin" : "Drop Commute Pin"}
+        </button>
+        {commutePin && !dropCommutePinMode && (
+          <button
+            type="button"
+            className="px-3 py-2 rounded-lg text-xs font-semibold border border-rose-400/50 bg-surface-card/90 text-rose-300 hover:bg-rose-900/30 transition-colors"
+            onClick={clearCommutePin}
+          >
+            Clear Pin
+          </button>
+        )}
       </div>
     </div>
   );

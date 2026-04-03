@@ -4,6 +4,8 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import dynamic from "next/dynamic";
 import FilterPanel from "../components/FilterPanel";
 import PropertyList from "../components/PropertyList";
+import AreaInsightsPanel from "../components/AreaInsightsPanel";
+import AdminStatsPanel from "../components/AdminStatsPanel";
 
 const MapView = dynamic(() => import("../components/MapView"), { ssr: false });
 
@@ -13,8 +15,11 @@ const DEFAULT_FILTERS = {
   bedrooms: null,
   area_max: 3000,
   furnished: null,
+  chiller_free: false,
+  appliances_included: false,
   max_density: 100,
   max_noise: 100,
+  commute_polygon: null,
 };
 
 export default function Home() {
@@ -23,6 +28,10 @@ export default function Home() {
   const [zones, setZones] = useState([]);
   const [loading, setLoading] = useState(true);
   const [hoveredId, setHoveredId] = useState(null);
+  const [insightLoading, setInsightLoading] = useState(false);
+  const [selectedInsight, setSelectedInsight] = useState(null);
+  const [selectedZoneSummary, setSelectedZoneSummary] = useState(null);
+  const [compareRows, setCompareRows] = useState([]);
   const debounceRef = useRef(null);
 
   const fetchZones = useCallback(async () => {
@@ -43,8 +52,11 @@ export default function Home() {
       if (f.price_max < 500000) body.price_max = f.price_max;
       if (f.bedrooms !== null) body.bedrooms = f.bedrooms;
       if (f.furnished !== null) body.furnished = f.furnished;
+      if (f.chiller_free) body.chiller_free = true;
+      if (f.appliances_included) body.appliances_included = true;
       if (f.max_density < 100) body.max_density = f.max_density;
       if (f.max_noise < 100) body.max_noise = f.max_noise;
+      if (f.commute_polygon) body.commute_polygon = f.commute_polygon;
       body.limit = 100;
 
       const res = await fetch("/api/properties/filter", {
@@ -76,6 +88,41 @@ export default function Home() {
     };
   }, [filters, fetchProperties]);
 
+  const fetchPointInsights = useCallback(async (lng, lat) => {
+    setInsightLoading(true);
+    try {
+      const [instantRes, profileRes] = await Promise.all([
+        fetch(`/api/v1/score/point?lat=${lat}&lng=${lng}`),
+        fetch(`/api/v1/score/point/hourly-profile?lat=${lat}&lng=${lng}`),
+      ]);
+
+      if (!instantRes.ok || !profileRes.ok) return;
+
+      const instant = await instantRes.json();
+      const profile = await profileRes.json();
+      setSelectedInsight({ point: { latitude: lat, longitude: lng }, instant, profile });
+
+      setCompareRows((prev) => {
+        const key = `${lat.toFixed(4)},${lng.toFixed(4)}`;
+        const existing = new Set(prev.map((p) => `${p.point.latitude.toFixed(4)},${p.point.longitude.toFixed(4)}`));
+        if (existing.has(key)) return prev;
+        const nextPoints = [...prev.map((p) => `${p.point.latitude},${p.point.longitude}`), `${lat},${lng}`].slice(-3);
+
+        fetch(`/api/v1/score/compare?points=${encodeURIComponent(nextPoints.join(";"))}`)
+          .then((res) => (res.ok ? res.json() : null))
+          .then((data) => {
+            if (data?.points) setCompareRows(data.points);
+          })
+          .catch(() => {});
+
+        return prev;
+      });
+    } catch (_) {
+    } finally {
+      setInsightLoading(false);
+    }
+  }, []);
+
   return (
     <div className="flex h-screen w-screen overflow-hidden">
       <aside className="w-[380px] flex-shrink-0 flex flex-col bg-surface-secondary border-r border-border">
@@ -95,6 +142,8 @@ export default function Home() {
           <FilterPanel filters={filters} onChange={setFilters} />
         </div>
 
+        <AdminStatsPanel />
+
         <PropertyList
           properties={properties}
           loading={loading}
@@ -108,7 +157,23 @@ export default function Home() {
           properties={properties}
           filters={filters}
           hoveredId={hoveredId}
+          onMapPointClick={fetchPointInsights}
+          onZoneSelect={setSelectedZoneSummary}
+          onCommutePolygonChange={(commutePolygon) =>
+            setFilters((prev) => ({ ...prev, commute_polygon: commutePolygon }))
+          }
         />
+
+        <div className="absolute top-3 right-3 z-20 w-[360px] max-w-[calc(100vw-24px)] max-h-[calc(100vh-24px)] overflow-hidden rounded-xl border border-border bg-surface-secondary/90 backdrop-blur-sm">
+          <AreaInsightsPanel
+            insight={selectedInsight}
+            zoneSummary={selectedZoneSummary}
+            compare={compareRows}
+            loading={insightLoading}
+            onClearCompare={() => setCompareRows([])}
+            variant="floating"
+          />
+        </div>
       </main>
     </div>
   );

@@ -114,6 +114,21 @@ export default function PropertyList({ properties, loading, onHover }) {
             <span className="zone-badge bg-surface-elevated text-gray-500">
               {listing.property_type}
             </span>
+            {listing.chiller_free && (
+              <span className="zone-badge bg-cyan-500/15 text-cyan-300">
+                Chiller Free
+              </span>
+            )}
+            {listing.appliances_included && (
+              <span className="zone-badge bg-emerald-500/15 text-emerald-300">
+                Kitchen Appliances
+              </span>
+            )}
+            {listing.bills_included && (
+              <span className="zone-badge bg-sky-500/15 text-sky-300">
+                Bills Included
+              </span>
+            )}
           </div>
         </div>
       ))}

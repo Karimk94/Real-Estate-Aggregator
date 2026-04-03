@@ -1,6 +1,6 @@
 import json
 
-from geoalchemy2.functions import ST_AsGeoJSON, ST_DWithin, ST_Intersects, ST_MakePoint, ST_SetSRID
+from geoalchemy2.functions import ST_AsGeoJSON, ST_DWithin, ST_GeomFromGeoJSON, ST_Intersects, ST_MakePoint, ST_SetSRID, ST_Within
 from sqlalchemy import exists, func, not_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -133,6 +133,16 @@ async def filter_properties(
         stmt = stmt.where(PropertyListing.property_type == filters.property_type)
     if filters.furnished is not None:
         stmt = stmt.where(PropertyListing.furnished == filters.furnished)
+    if filters.chiller_free is not None:
+        stmt = stmt.where(PropertyListing.chiller_free == filters.chiller_free)
+    if filters.appliances_included is not None:
+        stmt = stmt.where(PropertyListing.appliances_included == filters.appliances_included)
+    if filters.bills_included is not None:
+        stmt = stmt.where(PropertyListing.bills_included == filters.bills_included)
+
+    if filters.commute_polygon is not None:
+        commute_geom = ST_SetSRID(ST_GeomFromGeoJSON(json.dumps(filters.commute_polygon)), 4326)
+        stmt = stmt.where(ST_Within(PropertyListing.location, commute_geom))
 
     stmt = stmt.order_by(PropertyListing.created_at.desc()).limit(filters.limit).offset(filters.offset)
     result = await db.execute(stmt)

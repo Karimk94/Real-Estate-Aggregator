@@ -77,7 +77,7 @@ A full-stack spatial property search platform powered by **FastAPI**, **Next.js*
 | `property_type` | VARCHAR(64) | apartment, studio, villa, townhouse, penthouse |
 | `listing_status` | VARCHAR(32) | active, sold, pending |
 | `furnished` | BOOLEAN | Whether the unit is furnished |
-| `source` | VARCHAR(128) | Data source (manual, simulated_scraper, seed) |
+| `source` | VARCHAR(128) | Data source label (e.g., bayut_api) |
 | `location` | Geometry(Point, 4326) | GIST-indexed coordinates |
 | `created_at` | TIMESTAMPTZ | Server-side default |
 
@@ -176,19 +176,12 @@ await run_ingestion(db, count=50)
 
 ---
 
-## Seed Script
+## Startup Ingestion
 
-The seed script populates the database with 5 lifestyle zones and 20 property listings for testing:
+On backend startup, the service clears previous listings/zones and ingests fresh Dubai rental listings from Bayut14 (RapidAPI), then auto-generates lifestyle zones from verified OSM boundaries.
 
-```bash
-docker compose exec backend python -m app.ingestion.seed
-```
-
-### Default Test Query
-
-- **Criteria**: Unfurnished, 1-bedroom apartment, 95,000–115,000 AED, max density 70, max noise 65
-- **Expected result**: Barsha Heights listings excluded (density=85 > 70, noise=80 > 65)
-- **Passing zones**: JLT (55/45), Dubai Marina (65/60), Downtown Dubai (60/55), Business Bay (58/50)
+- Ingestion target count is configured in [backend/app/main.py](backend/app/main.py#L1)
+- Maximum Bayut pages is configured via `INGESTION_MAX_PAGES` in [backend/app/config.py](backend/app/config.py#L1)
 
 ---
 
@@ -201,6 +194,13 @@ docker compose exec backend python -m app.ingestion.seed
 | `POSTGRES_DB` | `real_estate` | Database name |
 | `DATABASE_URL` | `postgresql+asyncpg://postgres:postgres@db:5432/real_estate` | Async SQLAlchemy connection string |
 | `BACKEND_CORS_ORIGINS` | `["http://localhost:3000"]` | JSON array of allowed CORS origins |
+| `RAPIDAPI_KEY` | (empty) | RapidAPI key used for Bayut14 listing ingestion |
+| `RAPIDAPI_HOST` | `bayut14.p.rapidapi.com` | Bayut14 RapidAPI host |
+| `INGESTION_SOURCES` | `bayut14` | Comma-separated provider ids (currently supports: bayut14) |
+| `INGESTION_PURPOSE` | `for-rent` | Bayut listing purpose (for-rent / for-sale) |
+| `INGESTION_SORT_ORDERS` | `latest,price_asc,price_desc` | Comma-separated Bayut sort orders to broaden coverage |
+| `INGESTION_MAX_PAGES` | `8` | Maximum Bayut pages to fetch per startup |
+| `INGESTION_GOOGLE_REVERSE_GEOCODE_LIMIT` | `25` | Max Google reverse-geocode lookups per startup for listings with unknown area |
 | `GOOGLE_MAPS_API_KEY` | (empty) | Google Maps API key (optional) |
 | `OSM_OVERPASS_URL` | `https://overpass-api.de/api/interpreter` | Overpass API endpoint |
 | `NEXT_PUBLIC_MAPBOX_TOKEN` | (empty) | Mapbox GL JS access token (get free at mapbox.com) |
@@ -233,10 +233,12 @@ docker compose up --build
 | API Docs (Swagger) | http://localhost:8000/docs |
 | Database | `localhost:5432` |
 
-### Seed the Database
+### Refresh Data
+
+Restart backend to re-run ingestion and zone generation:
 
 ```bash
-docker compose exec backend python -m app.ingestion.seed
+docker compose restart backend
 ```
 
 ---

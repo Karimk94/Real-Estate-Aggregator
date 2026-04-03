@@ -1,4 +1,5 @@
 import logging
+import asyncio
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -8,8 +9,9 @@ from sqlalchemy import delete
 from app.config import settings
 from app.database import async_session
 from app.ingestion.pipeline import auto_generate_zones, run_ingestion
-from app.models import PropertyListing
+from app.models import LifestyleZone, PropertyListing
 from app.routers.properties import router as properties_router
+from app.services.scoring import refresh_hotspot_profiles
 
 logger = logging.getLogger(__name__)
 logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s: %(message)s")
@@ -17,28 +19,60 @@ logging.basicConfig(level=logging.INFO, format="%(levelname)s:%(name)s: %(messag
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """On startup: fetch live properties from Bayut14 API and auto-generate zones."""
-    logger.info("Starting up — ingesting live properties from Bayut14 API...")
-    try:
-        async with async_session() as db:
-            # Remove ALL old listings to start fresh with live data
-            result = await db.execute(
-                delete(PropertyListing)
-            )
-            await db.commit()
-            logger.info("Cleared %d old listings (all sources)", result.rowcount)
+    """Start app immediately; run ingestion/refresh jobs in background tasks."""
 
-            # Fetch fresh data
-            listings = await run_ingestion(db, count=24)
-            logger.info("Auto-ingested %d live listings on startup", len(listings))
+    stop_event = asyncio.Event()
 
-            # Auto-generate lifestyle zones from property locations
-            zones_count = await auto_generate_zones(db, listings)
-            logger.info("Auto-generated %d lifestyle zones on startup", zones_count)
-    except Exception as e:
-        logger.warning("Startup ingestion failed (app will still start): %s", e)
+    async def startup_ingestion() -> None:
+        logger.info("Starting background ingestion from Bayut14 API...")
+        try:
+            async with async_session() as db:
+                # Remove old records so each boot uses fresh live data only.
+                result = await db.execute(delete(PropertyListing))
+                zones_deleted = await db.execute(delete(LifestyleZone))
+                await db.commit()
+                logger.info("Cleared %d old listings (all sources)", result.rowcount)
+                logger.info("Cleared %d old lifestyle zones", zones_deleted.rowcount)
+
+                listings = await run_ingestion(db, count=180)
+                logger.info("Auto-ingested %d live listings in background", len(listings))
+
+                zones_count = await auto_generate_zones(db, listings)
+                logger.info("Auto-generated %d lifestyle zones in background", zones_count)
+        except Exception as e:
+            logger.warning("Background ingestion failed: %s", e)
+
+    async def hotspot_refresh_loop() -> None:
+        while not stop_event.is_set():
+            try:
+                async with async_session() as db:
+                    refreshed = await refresh_hotspot_profiles(db=db, timezone="Asia/Dubai")
+                    if refreshed:
+                        logger.info("Background refreshed %d hotspot profiles", refreshed)
+            except Exception as e:
+                logger.warning("Hotspot refresh loop error: %s", e)
+
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=900)
+            except asyncio.TimeoutError:
+                continue
+
+    ingestion_task = asyncio.create_task(startup_ingestion())
+    refresh_task = asyncio.create_task(hotspot_refresh_loop())
 
     yield  # App runs here
+
+    stop_event.set()
+    ingestion_task.cancel()
+    refresh_task.cancel()
+    try:
+        await ingestion_task
+    except asyncio.CancelledError:
+        pass
+    try:
+        await refresh_task
+    except asyncio.CancelledError:
+        pass
 
 
 app = FastAPI(title="Real Estate Aggregator API", version="2.0.0", lifespan=lifespan)
